@@ -1,0 +1,6 @@
+{
+  "name": "Polite Unisex Salon",
+  "description": "Smart salon booking, digital loyalty cards, staff scheduling, offers, and financial management in NPR (Asia/Kathmandu).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

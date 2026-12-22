@@ -1,0 +1,488 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Core Helper Primitives ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isBootstrapAdmin() {
+      return isSignedIn() &&
+             request.auth.token.email == 'rajt76212@gmail.com' &&
+             request.auth.token.email_verified == true;
+    }
+
+    function profilePath(uid) {
+      return /databases/$(database)/documents/user_profiles/$(uid);
+    }
+
+    function myRole() {
+      return exists(profilePath(request.auth.uid)) &&
+             get(profilePath(request.auth.uid)).data.status == 'approved'
+        ? get(profilePath(request.auth.uid)).data.role
+        : 'none';
+    }
+
+    function isApproved() {
+      return isBootstrapAdmin() ||
+             (isSignedIn() &&
+              exists(profilePath(request.auth.uid)) &&
+              get(profilePath(request.auth.uid)).data.status == 'approved');
+    }
+
+    function isAdmin() {
+      return isBootstrapAdmin() || (isSignedIn() && myRole() == 'admin');
+    }
+
+    function isManagement() {
+      return isAdmin() || (isSignedIn() && (myRole() == 'ceo' || myRole() == 'manager'));
+    }
+
+    function isStaff() {
+      return isManagement() || (isSignedIn() && (myRole() == 'stylist' || myRole() == 'beautician'));
+    }
+
+    function isPastOrNow(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptionalInt(data, key, minVal, maxVal) {
+      return !(key in data) || (data[key] is int && data[key] >= minVal && data[key] <= maxVal);
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 100 &&
+             data.phone is string && data.phone.size() >= 7 && data.phone.size() <= 24 &&
+             data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+             data.role in ['customer', 'stylist', 'beautician', 'manager', 'ceo', 'admin'] &&
+             data.status in ['pending', 'approved', 'rejected', 'suspended'] &&
+             data.membershipId is string && data.membershipId.size() >= 4 && data.membershipId.size() <= 32 &&
+             data.loyaltyPoints is int && data.loyaltyPoints >= 0 && data.loyaltyPoints <= 1000000 &&
+             data.totalVisits is int && data.totalVisits >= 0 && data.totalVisits <= 100000 &&
+             data.vipTier in ['BRONZE', 'SILVER', 'GOLD', 'PLATINUM'] &&
+             data.preferredLanguage in ['en', 'ne'] &&
+             isOptionalString(data, 'photoUrl', 1000) &&
+             isOptionalString(data, 'birthDate', 20) &&
+             isOptionalString(data, 'staffId', 128) &&
+             isPastOrNow(data.createdAt) &&
+             isPastOrNow(data.updatedAt);
+    }
+
+    function isValidSalonConfig(data) {
+      return data.salonName is string && data.salonName.size() >= 2 && data.salonName.size() <= 100 &&
+             data.tagline is string && data.tagline.size() <= 160 &&
+             data.ownerPhone is string && data.ownerPhone.size() <= 30 &&
+             data.whatsappNumber is string && data.whatsappNumber.size() <= 30 &&
+             data.address is string && data.address.size() <= 200 &&
+             data.timeZone is string && data.timeZone.size() <= 64 &&
+             data.openHours is string && data.openHours.size() <= 100 &&
+             data.visitsForFreeHaircut is int && data.visitsForFreeHaircut >= 1 && data.visitsForFreeHaircut <= 100 &&
+             data.pointsPerVisit is int && data.pointsPerVisit >= 1 && data.pointsPerVisit <= 10000 &&
+             data.birthdayBonusPoints is int && data.birthdayBonusPoints >= 0 && data.birthdayBonusPoints <= 50000 &&
+             isPastOrNow(data.updatedAt);
+    }
+
+    function isValidSalonService(data) {
+      return data.nameEn is string && data.nameEn.size() >= 2 && data.nameEn.size() <= 100 &&
+             data.nameNe is string && data.nameNe.size() >= 1 && data.nameNe.size() <= 120 &&
+             data.category in ['hair', 'beard', 'skin', 'bridal', 'nails', 'spa'] &&
+             data.priceNpr is int && data.priceNpr >= 0 && data.priceNpr <= 500000 &&
+             data.durationMinutes is int && data.durationMinutes >= 5 && data.durationMinutes <= 600 &&
+             data.active is bool &&
+             isOptionalString(data, 'descriptionEn', 500) &&
+             isOptionalString(data, 'descriptionNe', 500) &&
+             isPastOrNow(data.createdAt) &&
+             isPastOrNow(data.updatedAt);
+    }
+
+    function isValidStaffMember(data) {
+      return data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
+             data.roleTitleEn is string && data.roleTitleEn.size() >= 2 && data.roleTitleEn.size() <= 100 &&
+             data.roleTitleNe is string && data.roleTitleNe.size() >= 1 && data.roleTitleNe.size() <= 120 &&
+             data.roleKey in ['admin', 'stylist', 'beautician', 'manager', 'ceo'] &&
+             data.specialty is string && data.specialty.size() <= 160 &&
+             data.workDays is string && data.workDays.size() <= 100 &&
+             data.workHours is string && data.workHours.size() <= 80 &&
+             data.bookable is bool &&
+             (data.rating is int || data.rating is float) && data.rating >= 0 && data.rating <= 5 &&
+             data.completedCount is int && data.completedCount >= 0 && data.completedCount <= 1000000 &&
+             isOptionalString(data, 'linkedUid', 128) &&
+             isPastOrNow(data.createdAt) &&
+             isPastOrNow(data.updatedAt);
+    }
+
+    function isValidAppointment(data) {
+      return data.customerUid is string && data.customerUid.size() >= 1 && data.customerUid.size() <= 128 &&
+             data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 100 &&
+             data.customerPhone is string && data.customerPhone.size() <= 30 &&
+             data.serviceId is string && data.serviceId.size() >= 1 && data.serviceId.size() <= 128 &&
+             data.serviceName is string && data.serviceName.size() >= 1 && data.serviceName.size() <= 120 &&
+             data.priceNpr is int && data.priceNpr >= 0 && data.priceNpr <= 500000 &&
+             data.discountNpr is int && data.discountNpr >= 0 && data.discountNpr <= 500000 &&
+             data.finalPriceNpr is int && data.finalPriceNpr >= 0 && data.finalPriceNpr <= 500000 &&
+             data.durationMinutes is int && data.durationMinutes >= 5 && data.durationMinutes <= 600 &&
+             data.staffId is string && data.staffId.size() >= 1 && data.staffId.size() <= 128 &&
+             data.staffName is string && data.staffName.size() >= 2 && data.staffName.size() <= 100 &&
+             data.dateKey is string && data.dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+             data.timeSlot is string && data.timeSlot.matches('^[0-9]{2}:[0-9]{2}$') &&
+             data.slotLockKey is string && data.slotLockKey.size() >= 5 && data.slotLockKey.size() <= 128 &&
+             data.status in ['pending', 'confirmed', 'completed', 'cancelled', 'rescheduled'] &&
+             isOptionalString(data, 'voucherCode', 40) &&
+             isOptionalString(data, 'notes', 500) &&
+             isOptionalInt(data, 'rating', 1, 5) &&
+             isOptionalString(data, 'feedback', 500) &&
+             isPastOrNow(data.createdAt) &&
+             isPastOrNow(data.updatedAt);
+    }
+
+    function isValidSlotLock(data) {
+      return data.appointmentId is string && data.appointmentId.size() >= 1 && data.appointmentId.size() <= 128 &&
+             data.staffId is string && data.staffId.size() >= 1 && data.staffId.size() <= 128 &&
+             data.dateKey is string && data.dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+             data.timeSlot is string && data.timeSlot.matches('^[0-9]{2}:[0-9]{2}$') &&
+             data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+             isPastOrNow(data.createdAt);
+    }
+
+    function isValidLoyaltyEvent(data) {
+      return data.customerUid is string && data.customerUid.size() >= 1 && data.customerUid.size() <= 128 &&
+             data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 100 &&
+             data.eventType in ['visit', 'free_haircut', 'birthday_bonus', 'admin_adjust', 'reward_redeem'] &&
+             data.pointsDelta is int && data.pointsDelta >= -100000 && data.pointsDelta <= 100000 &&
+             data.description is string && data.description.size() >= 1 && data.description.size() <= 300 &&
+             data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+             isPastOrNow(data.createdAt);
+    }
+
+    function isValidVoucher(data) {
+      return data.code is string && data.code.size() >= 2 && data.code.size() <= 32 &&
+             data.titleEn is string && data.titleEn.size() >= 2 && data.titleEn.size() <= 100 &&
+             data.titleNe is string && data.titleNe.size() >= 1 && data.titleNe.size() <= 120 &&
+             isOptionalString(data, 'description', 400) &&
+             data.discountPercent is int && data.discountPercent >= 1 && data.discountPercent <= 100 &&
+             data.startDate is string && data.startDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+             data.expiryDate is string && data.expiryDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+             data.maxQuantity is int && data.maxQuantity >= 1 && data.maxQuantity <= 100000 &&
+             data.redeemedCount is int && data.redeemedCount >= 0 && data.redeemedCount <= 100000 &&
+             data.offerType in ['monthly', 'birthday', 'vip', 'personal'] &&
+             data.targetCustomerUid is string && data.targetCustomerUid.size() >= 1 && data.targetCustomerUid.size() <= 128 &&
+             data.visibility in ['public', 'personal'] &&
+             data.active is bool &&
+             isPastOrNow(data.createdAt) &&
+             isPastOrNow(data.updatedAt);
+    }
+
+    function isValidTransaction(data) {
+      return data.entryType in ['income', 'expense'] &&
+             data.category is string && data.category.size() >= 2 && data.category.size() <= 60 &&
+             data.title is string && data.title.size() >= 2 && data.title.size() <= 140 &&
+             data.amountNpr is int && data.amountNpr >= 1 && data.amountNpr <= 100000000 &&
+             data.dateKey is string && data.dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+             data.monthKey is string && data.monthKey.matches('^[0-9]{4}-[0-9]{2}$') &&
+             isOptionalString(data, 'staffId', 128) &&
+             isOptionalString(data, 'staffName', 100) &&
+             isOptionalString(data, 'serviceName', 120) &&
+             isOptionalString(data, 'customerUid', 128) &&
+             isOptionalString(data, 'customerName', 100) &&
+             data.paymentMethod in ['cash', 'esewa', 'khalti', 'fonepay', 'card'] &&
+             data.recordedBy is string && data.recordedBy.size() >= 1 && data.recordedBy.size() <= 128 &&
+             isPastOrNow(data.createdAt) &&
+             isPastOrNow(data.updatedAt);
+    }
+
+    function isValidAttendance(data) {
+      return data.staffId is string && data.staffId.size() >= 1 && data.staffId.size() <= 128 &&
+             data.staffName is string && data.staffName.size() >= 2 && data.staffName.size() <= 100 &&
+             data.dateKey is string && data.dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+             data.status in ['present', 'absent', 'half_day', 'leave'] &&
+             isOptionalString(data, 'checkInTime', 20) &&
+             isOptionalString(data, 'notes', 300) &&
+             data.recordedBy is string && data.recordedBy.size() >= 1 && data.recordedBy.size() <= 128 &&
+             isPastOrNow(data.createdAt) &&
+             isPastOrNow(data.updatedAt);
+    }
+
+    function isValidNotification(data) {
+      return data.recipientUid is string && data.recipientUid.size() >= 1 && data.recipientUid.size() <= 128 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.body is string && data.body.size() >= 1 && data.body.size() <= 600 &&
+             data.notifType in ['approval_request', 'booking', 'promo', 'loyalty', 'system'] &&
+             data.read is bool &&
+             isOptionalString(data, 'relatedId', 128) &&
+             isPastOrNow(data.createdAt);
+    }
+
+    // --- 1. User Profiles (PII Isolated) ---
+    match /user_profiles/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isManagement());
+      allow list: if isManagement();
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'fullName', 'phone', 'email', 'role', 'status', 'membershipId', 'loyaltyPoints', 'totalVisits', 'vipTier', 'preferredLanguage', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'fullName', 'phone', 'email', 'photoUrl', 'birthDate', 'role', 'status', 'staffId', 'membershipId', 'loyaltyPoints', 'totalVisits', 'vipTier', 'preferredLanguage', 'createdAt', 'updatedAt']) &&
+                       isValidUserProfile(incoming()) &&
+                       (
+                         (isBootstrapAdmin() && incoming().role == 'admin' && incoming().status == 'approved') ||
+                         (incoming().role == 'customer' && incoming().status == 'pending' && incoming().loyaltyPoints == 0 && incoming().totalVisits == 0 && incoming().vipTier == 'BRONZE')
+                       );
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         (isAdmin() &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'phone', 'birthDate', 'photoUrl', 'role', 'status', 'staffId', 'loyaltyPoints', 'totalVisits', 'vipTier', 'preferredLanguage', 'updatedAt'])) ||
+                         (request.auth.uid == userId &&
+                          incoming().role == existing().role &&
+                          incoming().status == existing().status &&
+                          incoming().loyaltyPoints == existing().loyaltyPoints &&
+                          incoming().totalVisits == existing().totalVisits &&
+                          incoming().vipTier == existing().vipTier &&
+                          incoming().membershipId == existing().membershipId &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'phone', 'birthDate', 'photoUrl', 'preferredLanguage', 'updatedAt']))
+                       );
+
+      allow delete: if isSignedIn() && isValidId(userId) && (isAdmin() || request.auth.uid == userId);
+    }
+
+    // --- 2. Salon Configuration ---
+    match /salon_config/{configId} {
+      allow get: if isSignedIn() && isValidId(configId);
+      allow create, update: if isAdmin() &&
+                               isValidId(configId) &&
+                               incoming().keys().hasAll(['salonName', 'tagline', 'ownerPhone', 'whatsappNumber', 'address', 'timeZone', 'openHours', 'visitsForFreeHaircut', 'pointsPerVisit', 'birthdayBonusPoints', 'updatedAt']) &&
+                               incoming().keys().hasOnly(['salonName', 'tagline', 'ownerPhone', 'whatsappNumber', 'address', 'timeZone', 'openHours', 'visitsForFreeHaircut', 'pointsPerVisit', 'birthdayBonusPoints', 'updatedAt']) &&
+                               isValidSalonConfig(incoming());
+      allow delete: if false;
+    }
+
+    // --- 3. Salon Services Catalog ---
+    match /services/{serviceId} {
+      allow get: if isSignedIn() && isValidId(serviceId);
+      allow list: if isSignedIn();
+      allow create: if isAdmin() &&
+                       isValidId(serviceId) &&
+                       incoming().keys().hasAll(['nameEn', 'nameNe', 'category', 'priceNpr', 'durationMinutes', 'active', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['nameEn', 'nameNe', 'category', 'priceNpr', 'durationMinutes', 'descriptionEn', 'descriptionNe', 'active', 'createdAt', 'updatedAt']) &&
+                       isValidSalonService(incoming());
+      allow update: if isAdmin() &&
+                       isValidId(serviceId) &&
+                       isValidSalonService(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['nameEn', 'nameNe', 'category', 'priceNpr', 'durationMinutes', 'descriptionEn', 'descriptionNe', 'active', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(serviceId);
+    }
+
+    // --- 4. Staff Directory ---
+    match /staff_members/{staffId} {
+      allow get: if isSignedIn() && isValidId(staffId);
+      allow list: if isSignedIn();
+      allow create: if isAdmin() &&
+                       isValidId(staffId) &&
+                       incoming().keys().hasAll(['name', 'roleTitleEn', 'roleTitleNe', 'roleKey', 'specialty', 'workDays', 'workHours', 'bookable', 'rating', 'completedCount', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['name', 'roleTitleEn', 'roleTitleNe', 'roleKey', 'specialty', 'workDays', 'workHours', 'bookable', 'rating', 'completedCount', 'linkedUid', 'createdAt', 'updatedAt']) &&
+                       isValidStaffMember(incoming());
+      allow update: if isSignedIn() &&
+                       isValidId(staffId) &&
+                       isValidStaffMember(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         (isAdmin() &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'roleTitleEn', 'roleTitleNe', 'roleKey', 'specialty', 'workDays', 'workHours', 'bookable', 'rating', 'completedCount', 'linkedUid', 'updatedAt'])) ||
+                         (isManagement() &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['workDays', 'workHours', 'completedCount', 'updatedAt']))
+                       );
+      allow delete: if isAdmin() && isValidId(staffId);
+    }
+
+    // --- 5. Appointments ---
+    match /appointments/{appointmentId} {
+      allow get: if isSignedIn() && isValidId(appointmentId) && (existing().customerUid == request.auth.uid || isStaff());
+      allow list: if isStaff() || (isSignedIn() && resource.data.customerUid == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidId(appointmentId) &&
+                       incoming().keys().hasAll(['customerUid', 'customerName', 'customerPhone', 'serviceId', 'serviceName', 'priceNpr', 'discountNpr', 'finalPriceNpr', 'durationMinutes', 'staffId', 'staffName', 'dateKey', 'timeSlot', 'slotLockKey', 'status', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['customerUid', 'customerName', 'customerPhone', 'serviceId', 'serviceName', 'priceNpr', 'discountNpr', 'finalPriceNpr', 'durationMinutes', 'staffId', 'staffName', 'dateKey', 'timeSlot', 'slotLockKey', 'status', 'voucherCode', 'notes', 'rating', 'feedback', 'createdAt', 'updatedAt']) &&
+                       isValidAppointment(incoming()) &&
+                       (
+                         (isApproved() && incoming().customerUid == request.auth.uid && incoming().status == 'pending') ||
+                         isManagement()
+                       );
+
+      allow update: if isSignedIn() &&
+                       isValidId(appointmentId) &&
+                       isValidAppointment(incoming()) &&
+                       incoming().customerUid == existing().customerUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         (isAdmin() &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'dateKey', 'timeSlot', 'slotLockKey', 'staffId', 'staffName', 'notes', 'updatedAt'])) ||
+                         (isStaff() &&
+                          existing().status != 'cancelled' &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'dateKey', 'timeSlot', 'slotLockKey', 'notes', 'updatedAt'])) ||
+                         (existing().customerUid == request.auth.uid &&
+                          existing().status in ['pending', 'confirmed', 'rescheduled'] &&
+                          incoming().status == 'cancelled' &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+                         (existing().customerUid == request.auth.uid &&
+                          existing().status == 'completed' &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['rating', 'feedback', 'updatedAt']))
+                       );
+
+      allow delete: if isAdmin() && isValidId(appointmentId);
+    }
+
+    // --- 6. Slot Locks (Non-PII Double-Booking Guard) ---
+    match /slot_locks/{lockKey} {
+      allow get: if isSignedIn() && isValidId(lockKey);
+      allow list: if isSignedIn();
+      allow create: if isSignedIn() &&
+                       isValidId(lockKey) &&
+                       isApproved() &&
+                       incoming().keys().hasAll(['appointmentId', 'staffId', 'dateKey', 'timeSlot', 'createdBy', 'createdAt']) &&
+                       incoming().keys().hasOnly(['appointmentId', 'staffId', 'dateKey', 'timeSlot', 'createdBy', 'createdAt']) &&
+                       incoming().createdBy == request.auth.uid &&
+                       isValidSlotLock(incoming());
+      allow delete: if isSignedIn() && isValidId(lockKey) && (isStaff() || existing().createdBy == request.auth.uid);
+    }
+
+    // --- 7. Loyalty Events Ledger ---
+    match /loyalty_events/{eventId} {
+      allow get: if isSignedIn() && isValidId(eventId) && (existing().customerUid == request.auth.uid || isManagement());
+      allow list: if isManagement() || (isSignedIn() && resource.data.customerUid == request.auth.uid);
+      allow create: if isManagement() &&
+                       isValidId(eventId) &&
+                       incoming().keys().hasAll(['customerUid', 'customerName', 'eventType', 'pointsDelta', 'description', 'createdBy', 'createdAt']) &&
+                       incoming().keys().hasOnly(['customerUid', 'customerName', 'eventType', 'pointsDelta', 'description', 'createdBy', 'createdAt']) &&
+                       incoming().createdBy == request.auth.uid &&
+                       isValidLoyaltyEvent(incoming());
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(eventId);
+    }
+
+    // --- 8. Vouchers & Monthly Offers ---
+    match /vouchers/{voucherId} {
+      allow get: if isSignedIn() && isValidId(voucherId) && (existing().visibility == 'public' || existing().targetCustomerUid == request.auth.uid || isManagement());
+      allow list: if isManagement() || (isSignedIn() && resource.data.visibility == 'public') || (isSignedIn() && resource.data.targetCustomerUid == request.auth.uid);
+      allow create: if isAdmin() &&
+                       isValidId(voucherId) &&
+                       incoming().keys().hasAll(['code', 'titleEn', 'titleNe', 'discountPercent', 'startDate', 'expiryDate', 'maxQuantity', 'redeemedCount', 'offerType', 'targetCustomerUid', 'visibility', 'active', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['code', 'titleEn', 'titleNe', 'description', 'discountPercent', 'startDate', 'expiryDate', 'maxQuantity', 'redeemedCount', 'offerType', 'targetCustomerUid', 'visibility', 'active', 'createdAt', 'updatedAt']) &&
+                       isValidVoucher(incoming());
+      allow update: if isSignedIn() &&
+                       isValidId(voucherId) &&
+                       isValidVoucher(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         (isAdmin() &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['code', 'titleEn', 'titleNe', 'description', 'discountPercent', 'startDate', 'expiryDate', 'maxQuantity', 'redeemedCount', 'offerType', 'targetCustomerUid', 'visibility', 'active', 'updatedAt'])) ||
+                         (isApproved() &&
+                          existing().active == true &&
+                          incoming().redeemedCount == existing().redeemedCount + 1 &&
+                          incoming().redeemedCount <= existing().maxQuantity &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['redeemedCount', 'updatedAt']))
+                       );
+      allow delete: if isAdmin() && isValidId(voucherId);
+    }
+
+    // --- 9. Finance Transactions (Management Only) ---
+    match /transactions/{transactionId} {
+      allow get: if isManagement() && isValidId(transactionId);
+      allow list: if isManagement();
+      allow create: if isManagement() &&
+                       isValidId(transactionId) &&
+                       incoming().keys().hasAll(['entryType', 'category', 'title', 'amountNpr', 'dateKey', 'monthKey', 'paymentMethod', 'recordedBy', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['entryType', 'category', 'title', 'amountNpr', 'dateKey', 'monthKey', 'staffId', 'staffName', 'serviceName', 'customerUid', 'customerName', 'paymentMethod', 'recordedBy', 'createdAt', 'updatedAt']) &&
+                       incoming().recordedBy == request.auth.uid &&
+                       isValidTransaction(incoming());
+      allow update: if isManagement() &&
+                       isValidId(transactionId) &&
+                       isValidTransaction(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['entryType', 'category', 'title', 'amountNpr', 'dateKey', 'monthKey', 'staffId', 'staffName', 'serviceName', 'customerUid', 'customerName', 'paymentMethod', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(transactionId);
+    }
+
+    // --- 10. Staff Attendance ---
+    match /attendance/{attendanceId} {
+      allow get: if isStaff() && isValidId(attendanceId);
+      allow list: if isStaff();
+      allow create: if isManagement() &&
+                       isValidId(attendanceId) &&
+                       incoming().keys().hasAll(['staffId', 'staffName', 'dateKey', 'status', 'recordedBy', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['staffId', 'staffName', 'dateKey', 'status', 'checkInTime', 'notes', 'recordedBy', 'createdAt', 'updatedAt']) &&
+                       incoming().recordedBy == request.auth.uid &&
+                       isValidAttendance(incoming());
+      allow update: if isManagement() &&
+                       isValidId(attendanceId) &&
+                       isValidAttendance(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'checkInTime', 'notes', 'recordedBy', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(attendanceId);
+    }
+
+    // --- 11. Notifications ---
+    match /notifications/{notificationId} {
+      allow get: if isSignedIn() && isValidId(notificationId) && (
+        existing().recipientUid == request.auth.uid ||
+        existing().recipientUid == 'ALL' ||
+        (existing().recipientUid == 'ADMIN' && isAdmin())
+      );
+      allow list: if isSignedIn() && (
+        resource.data.recipientUid == request.auth.uid ||
+        resource.data.recipientUid == 'ALL' ||
+        (resource.data.recipientUid == 'ADMIN' && isAdmin())
+      );
+      allow create: if isSignedIn() &&
+                       isValidId(notificationId) &&
+                       incoming().keys().hasAll(['recipientUid', 'title', 'body', 'notifType', 'read', 'createdAt']) &&
+                       incoming().keys().hasOnly(['recipientUid', 'title', 'body', 'notifType', 'read', 'relatedId', 'createdAt']) &&
+                       isValidNotification(incoming()) &&
+                       (
+                         incoming().recipientUid == 'ADMIN' ||
+                         incoming().recipientUid == request.auth.uid ||
+                         isManagement()
+                       );
+      allow update: if isSignedIn() &&
+                       isValidId(notificationId) &&
+                       isValidNotification(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['read']) &&
+                       (existing().recipientUid == request.auth.uid || (existing().recipientUid == 'ADMIN' && isAdmin()));
+      allow delete: if isSignedIn() && isValidId(notificationId) && (
+        isAdmin() || existing().recipientUid == request.auth.uid
+      );
+    }
+  }
+}
