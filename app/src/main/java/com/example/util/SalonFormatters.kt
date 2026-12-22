@@ -13,8 +13,17 @@ import java.util.TimeZone
 val KATHMANDU_TZ: TimeZone = TimeZone.getTimeZone("Asia/Kathmandu")
 
 fun formatNpr(amount: Long): String {
-    val nf = NumberFormat.getNumberInstance(Locale("en", "IN"))
-    return "NPR ${nf.format(amount)}"
+    val negative = amount < 0
+    val digits = kotlin.math.abs(amount).toString()
+    val formatted = if (digits.length <= 3) {
+        digits
+    } else {
+        val lastThree = digits.takeLast(3)
+        val rest = digits.dropLast(3)
+        val groupedRest = rest.reversed().chunked(2).joinToString(",").reversed()
+        "$groupedRest,$lastThree"
+    }
+    return if (negative) "-NPR $formatted" else "NPR $formatted"
 }
 
 fun todayDateKey(): String {
