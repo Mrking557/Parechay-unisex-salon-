@@ -1,4 +1,4 @@
-# Polite Unisex Salon — Smart Salon App (Android)
+# PARECHAY Unisex Salon — Smart Salon App (Android)
 
 **Your Style, Our Priority** — A production-ready **Android (Kotlin + Jetpack Compose + Material 3)** salon booking, digital loyalty, and management ecosystem powered by **Firebase Authentication (Google Sign-In)** and **Cloud Firestore** real-time synchronization.
 
